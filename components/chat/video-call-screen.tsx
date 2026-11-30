@@ -491,18 +491,43 @@ export function VideoCallScreen({ session, character, onEnd, onConnect, initiato
     }, [androidTextInputOnly, holdToTalk, runConversationTurn, session.contactId, showSttCompatibilityWarning]);
 
     useEffect(() => {
-        if (holdToTalk) return; // 按住说话模式无自动监听
-        if (inputMode === "text" && sttRef.current) {
-            sttRef.current.abort();
-            sttRef.current = null;
-            setInterimText("");
-        }
-        if (!androidTextInputOnly && inputMode === "voice" && callState === "IDLE" && !isMuted) {
-            const timer = setTimeout(() => { if (stateRef.current === "IDLE") startListening(); }, 500);
-            return () => clearTimeout(timer);
-        }
-        if (isMuted && sttRef.current) { sttRef.current.abort(); sttRef.current = null; }
-    }, [androidTextInputOnly, holdToTalk, callState, isMuted, inputMode, startListening]);
+    if (holdToTalk) return;
+    if (inputMode === "text" && sttRef.current) {
+        sttRef.current.abort();
+        sttRef.current = null;
+        setInterimText("");
+    }
+    if (!androidTextInputOnly && inputMode === "voice" && callState === "IDLE" && !isMuted) {
+        const delay = iosDevice ? 1200 : 600;
+        let cancelled = false;
+        const timers: number[] = [];
+        const tryStart = (attempt: number) => {
+            if (cancelled || stateRef.current !== "IDLE") return;
+            if (sttRef.current) {
+                sttRef.current.abort();
+                sttRef.current = null;
+            }
+            startListening();
+            if (attempt < 3) {
+                const t = window.setTimeout(() => {
+                    if (!cancelled && stateRef.current === "IDLE" && !sttRef.current) {
+                        tryStart(attempt + 1);
+                    }
+                }, 700);
+                timers.push(t);
+            }
+        };
+        timers.push(window.setTimeout(() => tryStart(0), delay));
+        return () => {
+            cancelled = true;
+            timers.forEach(clearTimeout);
+        };
+    }
+    if (isMuted && sttRef.current) {
+        sttRef.current.abort();
+        sttRef.current = null;
+    }
+}, [androidTextInputOnly, holdToTalk, callState, isMuted, inputMode, startListening]);
 
     const handleInputModeToggle = useCallback(() => {
         if (androidTextInputOnly) {
