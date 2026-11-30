@@ -538,32 +538,43 @@ const promptHistory = options?.followUp
     // IDLE 时自动开启监听（按住说话模式无自动监听，识别只在按住期间发生）
     // iOS 上 Web Speech 在 Web Audio 播放结束后经常假死，需要更长延迟 + 强制 abort 旧会话再重启
     useEffect(() => {
-        if (holdToTalk) return;
-        if (inputMode === "text" && sttRef.current) {
-            sttRef.current.abort();
-            sttRef.current = null;
-            setInterimText("");
-        }
-        if (!androidTextInputOnly && inputMode === "voice" && callState === "IDLE" && !isMuted) {
-            const delay = iosDevice ? 800 : 500;
-            const timer = setTimeout(() => {
-                if (stateRef.current === "IDLE") {
-                    // 强制清掉可能残留的会话
-                    if (sttRef.current) {
-                        sttRef.current.abort();
-                        sttRef.current = null;
+    if (holdToTalk) return;
+    if (inputMode === "text" && sttRef.current) {
+        sttRef.current.abort();
+        sttRef.current = null;
+        setInterimText("");
+    }
+    if (!androidTextInputOnly && inputMode === "voice" && callState === "IDLE" && !isMuted) {
+        const delay = iosDevice ? 1200 : 600;
+        let cancelled = false;
+        const timers: number[] = [];
+        const tryStart = (attempt: number) => {
+            if (cancelled || stateRef.current !== "IDLE") return;
+            if (sttRef.current) {
+                sttRef.current.abort();
+                sttRef.current = null;
+            }
+            startListening();
+            if (attempt < 3) {
+                const t = window.setTimeout(() => {
+                    if (!cancelled && stateRef.current === "IDLE" && !sttRef.current) {
+                        tryStart(attempt + 1);
                     }
-                    startListening();
-                }
-            }, delay);
-            return () => clearTimeout(timer);
-        }
-        // 静音时停止监听
-        if (isMuted && sttRef.current) {
-            sttRef.current.abort();
-            sttRef.current = null;
-        }
-    }, [androidTextInputOnly, holdToTalk, callState, isMuted, inputMode, startListening]);
+                }, 700);
+                timers.push(t);
+            }
+        };
+        timers.push(window.setTimeout(() => tryStart(0), delay));
+        return () => {
+            cancelled = true;
+            timers.forEach(clearTimeout);
+        };
+    }
+    if (isMuted && sttRef.current) {
+        sttRef.current.abort();
+        sttRef.current = null;
+    }
+}, [androidTextInputOnly, holdToTalk, callState, isMuted, inputMode, startListening]);
 
     const handleInputModeToggle = useCallback(() => {
         if (androidTextInputOnly) {
