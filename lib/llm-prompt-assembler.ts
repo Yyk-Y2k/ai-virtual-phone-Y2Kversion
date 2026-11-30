@@ -628,6 +628,29 @@ function resolveBeforeHistoryDepth(historyLength: number, chronologicalItemLengt
     return Math.max(996, historyLength + 2, (chronologicalItemLength ?? 0) + 2);
 }
 
+/** Gemini 隐式缓存：这些内容每轮基本不变，强制放到静态前缀最前面 */
+const STATIC_CACHE_IDENTIFIERS = new Set([
+    "personaDescription",
+    "charDescription",
+    "charPersonality",
+    "memoryCore",
+    "memoryLongTerm",
+    "content_safety_guard",
+    "chat_output_format",
+    "available_actions",
+]);
+
+function isStaticCacheable(identifier: string): boolean {
+    if (!identifier) return false;
+    if (STATIC_CACHE_IDENTIFIERS.has(identifier)) return true;
+    return /safety|output_format|available_action|personaDescription|charDescription|charPersonality|memoryCore|memoryLongTerm/i.test(identifier);
+}
+
+function isDynamicMarker(identifier: string): boolean {
+    if (!identifier) return false;
+    return identifier === "calendarSchedule" || /time|schedule|album|music/i.test(identifier);
+}
+
 // ── Helper: classify world book entry position ──
 function isWBBeforePosition(entry: WorldBookEntry): boolean {
     return entry.position === 0 || entry.position === "before_char";
@@ -820,19 +843,21 @@ export function assemblePromptPayload(input: AssemblerInput): LLMMessage[] {
                     if (markerContent) {
                         const xmlText = wrapXml(toXmlTag(p.identifier), markerContent);
                         if (afterChatHistory) {
+                            const staticOne = isStaticCacheable(p.identifier);
                             blocks.push({
                                 text: xmlText,
                                 role: "system",
-                                depth: 0,
-                                order: 10 + afterOrderIdx++,
+                                depth: staticOne ? beforeHistoryDepth : 0,
+                                order: staticOne ? 5000 + orderIdx++ : 10 + afterOrderIdx++,
                                 marker: p.identifier,
                             });
                         } else {
+                            const dynamicOne = isDynamicMarker(p.identifier);
                             blocks.push({
                                 text: xmlText,
                                 role: "system",
                                 depth: beforeHistoryDepth,
-                                order: orderIdx++,
+                                order: dynamicOne ? 9000 + orderIdx++ : orderIdx++,
                                 marker: p.identifier,
                             });
                         }
@@ -852,21 +877,26 @@ export function assemblePromptPayload(input: AssemblerInput): LLMMessage[] {
                 // RELATIVE entry
                 if (afterChatHistory) {
                     // After chatHistory marker → inject after chat history (depth 0)
+                    // 静态内容（护栏、输出格式等）提前到静态前缀，便于 Gemini 隐式缓存
+                    const id = p.name || p.identifier || "";
+                    const staticOne = isStaticCacheable(id);
                     blocks.push({
                         text: content,
                         role,
-                        depth: 0,
-                        order: 10 + afterOrderIdx++,
-                        marker: p.name || p.identifier,
+                        depth: staticOne ? beforeHistoryDepth : 0,
+                        order: staticOne ? 5000 + orderIdx++ : 10 + afterOrderIdx++,
+                        marker: id,
                     });
                 } else {
                     // Before chatHistory marker -> system prompt area above the current history range.
+                    const id = p.name || p.identifier || "";
+                    const dynamicOne = isDynamicMarker(id);
                     blocks.push({
                         text: content,
                         role,
                         depth: beforeHistoryDepth,
-                        order: orderIdx++,
-                        marker: p.name || p.identifier,
+                        order: dynamicOne ? 9000 + orderIdx++ : orderIdx++,
+                        marker: id,
                     });
                 }
             } else {
