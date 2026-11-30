@@ -1986,8 +1986,14 @@ export async function buildChatPromptMessages(
     const enabledTools = toolsAllowed ? selectChatRequestTools(getEnabledTools(resolvedAppId), configuredToolsEnabled) : [];
     const toolsEnabled = enabledTools.length > 0;
     const usesNativeActions = Boolean(toolsEnabled && nativeToolProtocolForConfig(config));
+    // 线上模式：前 20 轮摘要 + 最近一轮原文；离线模式保持原样
+    const onlineSummary = !isOfflineMode ? buildRecentSummaryAndLastRound(historyForPrompt) : { summary: "", lastRound: historyForPrompt };
+    const historyForContext = (!isOfflineMode && onlineSummary.lastRound.length > 0)
+        ? onlineSummary.lastRound
+        : historyForPrompt;
+
     const { recentBlocks, truncatedHistory, wbActivationContext, unifiedRecentItems } = prepareShortTermContext(character.id, resolvedAppId, {
-        history: historyForPrompt,
+        history: historyForContext,
         includeDirectChatEntries: isOfflineMode,
         includeNativeToolHistory: usesNativeActions,
         excludeOfflineSessionId: options?.excludeOfflineSessionId,
@@ -2114,6 +2120,19 @@ export async function buildChatPromptMessages(
     if (resolvedAppId === "chat" && !session.isGroup && !isOfflineMode && !promptProfile) {
         llmMessages.push({ role: "system", content: ONLINE_CHAT_CADENCE_INSTRUCTION });
     }
+    // 注入前 20 轮摘要（动态区，在短期记忆之前）
+    if (onlineSummary.summary) {
+        const shortTermIdx = llmMessages.findIndex(m =>
+            m.role === "system" && typeof m.content === "string" && m.content.includes("<shortTermMemory>")
+        );
+        const summaryMsg = { role: "system" as const, content: onlineSummary.summary, _debugMeta: { marker: "recent_rounds_summary" } };
+        if (shortTermIdx >= 0) {
+            llmMessages.splice(shortTermIdx, 0, summaryMsg);
+        } else {
+            llmMessages.push(summaryMsg);
+        }
+    }
+
     appendEmptyGenerateGuardMessage(llmMessages, config, historyForPrompt);
 
     if (resolvedAppId === "chat" && !promptProfile) {
@@ -2658,6 +2677,49 @@ async function registerShortcutContinuation(
     bailoutRef.current = null;
     bailoutRef.shortcutHandles.push(handle);
     return true;
+}
+
+
+/** 线上模式：前 20 轮做摘要，只保留最近一轮原文 */
+function buildRecentSummaryAndLastRound(history: ChatMessage[]): {
+    summary: string;
+    lastRound: ChatMessage[];
+} {
+    const rounds: ChatMessage[][] = [];
+    let current: ChatMessage[] = [];
+    for (const msg of history) {
+        if (msg.role === "user" && current.length > 0) {
+            rounds.push(current);
+            current = [];
+        }
+        if (msg.role === "user" || msg.role === "assistant") {
+            current.push(msg);
+        }
+    }
+    if (current.length) rounds.push(current);
+
+    const lastRound = rounds.length > 0 ? rounds[rounds.length - 1] : [];
+    const previous = rounds.slice(Math.max(0, rounds.length - 21), Math.max(0, rounds.length - 1));
+
+    const lines = previous.map((round, i) => {
+        const userMsg = round.find(m => m.role === "user");
+        const assistantText = round
+            .filter(m => m.role === "assistant")
+            .map(m => (typeof m.content === "string" ? m.content : "").replace(/\s+/g, " ").trim())
+            .join(" ")
+            .slice(0, 100);
+        const userText = (typeof userMsg?.content === "string" ? userMsg.content : "")
+            .replace(/\s+/g, " ")
+            .trim()
+            .slice(0, 80);
+        return `${i + 1}. 用户：${userText || "（非文字）"} → 角色：${assistantText || "（非文字）"}`;
+    });
+
+    const summary = lines.length
+        ? `【最近对话摘要 · 前${lines.length}轮】\n${lines.join("\n")}\n以上是更早对话的压缩摘要，仅供背景参考。下面是最近一轮的完整原文。`
+        : "";
+
+    return { summary, lastRound };
 }
 
 export async function generateChatCompletion(
