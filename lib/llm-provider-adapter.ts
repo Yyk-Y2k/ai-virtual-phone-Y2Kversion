@@ -637,27 +637,20 @@ function anthropicContentBlocks(message: LlmRequestMessage): unknown[] {
 }
 
 
-/** Gemini 隐式缓存：把纯静态内容提到最前，动态内容放到历史之前。 */
-const GEMINI_STATIC_TAGS = [
-    "personaDescription",
-    "charDescription",
-    "charPersonality",
-    "memoryCore",
-    "memoryLongTerm",
-    "content_safety_guard",
-    "chat_output_format",
-    "available_actions",
-    "photoMarkupCapability",
-    "chatForwarding",
-    "online_chat_cadence",
+/** Gemini 隐式缓存：只移动完整的 system 消息，不拆开用户消息内容。 */
+const STATIC_HINTS = [
+    "personaDescription", "charDescription", "charPersonality",
+    "memoryCore", "memoryLongTerm",
+    "content_safety_guard", "chat_output_format", "available_actions",
+    "photoMarkupCapability", "chatForwarding", "online_chat_cadence",
+    "gemini_static_prefix",
+];
+const DYNAMIC_HINTS = [
+    "calendarSchedule", "shared_album", "listen_together", "music_listening",
+    "当前系统时间", "当前正在进行的日程", "共同歌单", "playlists",
 ];
 
-const GEMINI_DYNAMIC_TAGS = [
-    "calendarSchedule",
-    "shortTermMemory",
-];
-
-function messagePlainText(message: LlmRequestMessage): string {
+function msgText(message: LlmRequestMessage): string {
     if (typeof message.content === "string") return message.content;
     if (Array.isArray(message.content)) {
         return message.content.map(part => part.type === "text" ? part.text : "").join("\n");
@@ -665,78 +658,66 @@ function messagePlainText(message: LlmRequestMessage): string {
     return "";
 }
 
-function stripDynamicLines(text: string): { cleaned: string; extracted: string[] } {
-    const extracted: string[] = [];
+function hasAny(text: string, hints: string[]): boolean {
+    return hints.some(h => text.includes(h));
+}
+
+function stripTimeLines(text: string): { cleaned: string; timeLines: string[] } {
+    const timeLines: string[] = [];
     const cleaned = text.split("\n").filter(line => {
         const t = line.trim();
         if (/^当前系统时间[:：]/.test(t) || /^当前正在进行的日程[:：]/.test(t)) {
-            extracted.push(line);
+            timeLines.push(line);
             return false;
         }
         return true;
     }).join("\n");
-    return { cleaned, extracted };
-}
-
-function extractTaggedBlocks(text: string, tags: string[]): { blocks: string[]; rest: string } {
-    let rest = text;
-    const blocks: string[] = [];
-    for (const tag of tags) {
-        const re = new RegExp(`<${tag}>[\\s\\S]*?</${tag}>`, "g");
-        const found = rest.match(re);
-        if (found) {
-            blocks.push(...found);
-            rest = rest.replace(re, "");
-        }
-    }
-    return { blocks, rest };
+    return { cleaned, timeLines };
 }
 
 function reorderMessagesForGeminiCache(messages: LlmRequestMessage[]): LlmRequestMessage[] {
-    const staticChunks: string[] = [];
-    const dynamicChunks: string[] = [];
-    const rebuilt: LlmRequestMessage[] = [];
+    const staticSystems: LlmRequestMessage[] = [];
+    const dynamicSystems: LlmRequestMessage[] = [];
+    const rest: LlmRequestMessage[] = [];
+    const timeLines: string[] = [];
 
     for (const message of messages) {
-        const plain = messagePlainText(message);
-        if (!plain || (message.role !== "system" && message.role !== "user")) {
-            rebuilt.push(message);
+        if (message.role !== "system" || typeof message.content !== "string") {
+            rest.push(message);
             continue;
         }
+        const body = message.content;
+        const marker = message.marker || "";
+        const hay = marker + "\n" + body;
 
-        const { cleaned, extracted } = stripDynamicLines(plain);
-        if (extracted.length) dynamicChunks.push(...extracted);
-
-        const staticExtract = extractTaggedBlocks(cleaned, GEMINI_STATIC_TAGS);
-        const dynamicExtract = extractTaggedBlocks(staticExtract.rest, GEMINI_DYNAMIC_TAGS);
-
-        if (staticExtract.blocks.length) staticChunks.push(...staticExtract.blocks);
-        if (dynamicExtract.blocks.length) dynamicChunks.push(...dynamicExtract.blocks);
-
-        const leftover = dynamicExtract.rest.trim();
-        if (!leftover) continue;
-
-        if (typeof message.content === "string") {
-            rebuilt.push({ ...message, content: leftover });
-        } else {
-            rebuilt.push(message);
+        if (hasAny(hay, DYNAMIC_HINTS) && !hasAny(hay, STATIC_HINTS)) {
+            dynamicSystems.push(message);
+            continue;
         }
+        if (hasAny(hay, STATIC_HINTS)) {
+            const stripped = stripTimeLines(body);
+            if (stripped.timeLines.length) timeLines.push(...stripped.timeLines);
+            staticSystems.push({ ...message, content: stripped.cleaned });
+            continue;
+        }
+        rest.push(message);
     }
 
-    const staticMsg: LlmRequestMessage | null = staticChunks.length
-        ? { role: "system", content: staticChunks.join("\n\n"), marker: "gemini_static_prefix" }
-        : null;
-    const dynamicMsg: LlmRequestMessage | null = dynamicChunks.length
-        ? { role: "system", content: dynamicChunks.join("\n\n"), marker: "gemini_dynamic_context" }
-        : null;
+    if (timeLines.length) {
+        dynamicSystems.unshift({
+            role: "system",
+            content: timeLines.join("\n"),
+            marker: "current_time_schedule",
+        });
+    }
 
-    const firstHistory = rebuilt.findIndex(m => m.role === "user" || m.role === "assistant" || m.role === "model");
+    const firstHistory = rest.findIndex(m => m.role === "user" || m.role === "assistant");
     if (firstHistory === -1) {
-        return [staticMsg, dynamicMsg, ...rebuilt].filter(Boolean) as LlmRequestMessage[];
+        return [...staticSystems, ...dynamicSystems, ...rest];
     }
-    const before = rebuilt.slice(0, firstHistory);
-    const after = rebuilt.slice(firstHistory);
-    return [staticMsg, ...before, dynamicMsg, ...after].filter(Boolean) as LlmRequestMessage[];
+    const before = rest.slice(0, firstHistory);
+    const after = rest.slice(firstHistory);
+    return [...staticSystems, ...before, ...dynamicSystems, ...after];
 }
 
 function buildGeminiRequest(

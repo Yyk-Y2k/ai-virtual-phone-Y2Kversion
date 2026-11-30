@@ -1228,9 +1228,34 @@ export function assemblePromptPayload(input: AssemblerInput): LLMMessage[] {
         if (together) finalPayload.push({ role: "system", content: together, _debugMeta: { marker: "listen_together" } });
     }
     applyMomentsBilingualProtocol(finalPayload, appId, activeTags, input.chatBilingualInstruction);
-    return finalPayload;
+    return finalizeGeminiCacheOrder(finalPayload);
 }
 
+
+
+/** 组装完成后：静态 system 提前，动态 system 放到历史之前。 */
+function finalizeGeminiCacheOrder(messages: LLMMessage[]): LLMMessage[] {
+    const staticHints = ["personaDescription","charDescription","charPersonality","memoryCore","memoryLongTerm","content_safety_guard","chat_output_format","available_actions","photoMarkupCapability","chatForwarding","online_chat_cadence"];
+    const dynamicHints = ["calendarSchedule","shared_album","listen_together","当前系统时间","当前正在进行的日程","共同歌单"];
+    const staticMsgs: LLMMessage[] = [];
+    const dynamicMsgs: LLMMessage[] = [];
+    const rest: LLMMessage[] = [];
+    for (const m of messages) {
+        const body = typeof m.content === "string" ? m.content : "";
+        const marker = m._debugMeta?.marker || "";
+        const hay = marker + "\n" + body;
+        if (m.role === "system" && staticHints.some(h => hay.includes(h))) {
+            staticMsgs.push(m);
+        } else if (m.role === "system" && dynamicHints.some(h => hay.includes(h))) {
+            dynamicMsgs.push(m);
+        } else {
+            rest.push(m);
+        }
+    }
+    const firstHist = rest.findIndex(m => m.role === "user" || m.role === "assistant");
+    if (firstHist < 0) return [...staticMsgs, ...dynamicMsgs, ...rest];
+    return [...staticMsgs, ...rest.slice(0, firstHist), ...dynamicMsgs, ...rest.slice(firstHist)];
+}
 
 // ── Rich Media History Formatting ──────────────────────────
 
