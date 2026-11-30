@@ -705,19 +705,27 @@ function reorderMessagesForGeminiCache(messages: LlmRequestMessage[]): LlmReques
 
     if (timeLines.length) {
         dynamicSystems.unshift({
-            role: "system",
+            role: "user",
             content: timeLines.join("\n"),
             marker: "current_time_schedule",
         });
     }
 
+    // 动态内容改成 user，放在静态 system 之后、历史之前。
+    // 这样不会进入 systemInstruction，纯静态前缀才能被缓存。
+    const dynamicAsUser = dynamicSystems.map(m => ({
+        ...m,
+        role: "user" as const,
+        marker: m.marker ? `${m.marker} | cache:dynamic` : "cache:dynamic",
+    }));
+
     const firstHistory = rest.findIndex(m => m.role === "user" || m.role === "assistant");
     if (firstHistory === -1) {
-        return [...staticSystems, ...dynamicSystems, ...rest];
+        return [...staticSystems, ...dynamicAsUser, ...rest];
     }
     const before = rest.slice(0, firstHistory);
     const after = rest.slice(firstHistory);
-    return [...staticSystems, ...before, ...dynamicSystems, ...after];
+    return [...staticSystems, ...before, ...dynamicAsUser, ...after];
 }
 
 function buildGeminiRequest(
