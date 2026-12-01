@@ -368,7 +368,8 @@ const promptHistory = options?.followUp
             // 3. Generate AI response
           const aiResponseText = flattenCompletionResult(await generateChatCompletion(session, promptHistory, {
                 appTags: ["chat", "voice"],
-            }));
+          forceEnableTools: true,
+          }));
 
             // Bail if call ended during generation
             if (stateRef.current === "ENDED") return;
