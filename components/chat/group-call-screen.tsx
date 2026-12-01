@@ -234,7 +234,7 @@ export function GroupCallScreen({ type, session, characters, onEnd, initiator = 
         try {
             const results = await generateGroupChatCompletion(session, messagesRef.current, undefined, {
                 appTags: ["group_chat", isVideo ? "video" : "voice"],
-                disableTools: true,
+                disableTools: false,
             });
             if (stateRef.current === "ENDED") return;
 
