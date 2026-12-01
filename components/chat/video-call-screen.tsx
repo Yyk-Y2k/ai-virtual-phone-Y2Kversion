@@ -398,6 +398,7 @@ export function VideoCallScreen({ session, character, onEnd, onConnect, initiato
             const aiResponseText = flattenCompletionResult(await generateChatCompletion(session, messagesRef.current, {
                 appTags: ["chat", "video"],
                 attachedImages: frame ? [frame] : undefined,
+           forceEnableTools: true,
             }));
             if (stateRef.current === "ENDED") return;
 
