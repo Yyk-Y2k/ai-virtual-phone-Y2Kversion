@@ -4,7 +4,6 @@ import { assertIdentityActive, getCurrentIdentityId } from "./identity-runtime";
 import { assertCharacterIdentityAccess, canCurrentIdentityInteract } from "./identity-access";
 import { getMusicControlBridge } from "./music-control-bridge";
 import { pushChatMessage, loadChatSessions, updateMessageMediaData, loadChatMessages, CHAT_REQUEST_REPLY_EVENT } from "./chat-storage";
-import { kvGet, kvSet } from "./kv-db";
 export { CHARACTER_LISTENING_INVITE_PROTOCOL } from "./music-sharing-protocol";
 
 export type ListeningRoom = {
@@ -20,37 +19,10 @@ export type ListeningRoom = {
     members?: { characterId: string; status: "invited" | "joined" | "declined"; joinedAt?: number; rankStarted?: boolean }[];
     song?: { title?: string; artist?: string; coverUrl?: string };
 };
-// Persist so character-initiated invites survive reload and stay actionable.
-const LISTENING_ROOM_KEY = "listening-room";
+// A live room belongs to this phone realm; reload/switch does not revive a stale invitation.
 let room: ListeningRoom | null = null;
 const listeners = new Set<() => void>();
-
-function persistRoom() {
-    try {
-        if (room) kvSet(LISTENING_ROOM_KEY, JSON.stringify(room));
-        else kvSet(LISTENING_ROOM_KEY, "");
-    } catch { /* non-fatal */ }
-}
-
-function tryRestoreRoom(): void {
-    if (room) return;
-    try {
-        const raw = kvGet(LISTENING_ROOM_KEY);
-        if (!raw) return;
-        const parsed = JSON.parse(raw) as ListeningRoom;
-        if (!parsed?.id || !parsed.sessionId || !parsed.characterId) return;
-        if (parsed.identityId && parsed.identityId !== getCurrentIdentityId()) return;
-        if (!parsed.isGroup && !canCurrentIdentityInteract(parsed.characterId)) return;
-        // Only restore invitations that are still pending or actively joined.
-        if (parsed.status !== "invited" && parsed.status !== "joined") return;
-        room = parsed;
-    } catch { /* ignore corrupt data */ }
-}
-
-function emit() {
-    persistRoom();
-    listeners.forEach(listener => listener());
-}
+function emit() { listeners.forEach(listener => listener()); }
 let accountingTimer: ReturnType<typeof setInterval> | undefined;
 let previousSample: { roomId: string; at: number; time: number; trackId: string; playing: boolean } | null = null;
 function joinedIds(current: ListeningRoom) { return current.isGroup ? (current.members || []).filter(m => m.status === "joined").map(m => m.characterId) : current.status === "joined" ? [current.characterId] : []; }
@@ -142,10 +114,9 @@ export function subscribeListeningRoom(listener: () => void) {
     return () => { listeners.delete(listener); window.removeEventListener("settings-bindings-updated", listener); };
 }
 export function getListeningRoom(): ListeningRoom | null {
-    if (!room) tryRestoreRoom();
     if (!room) return null;
-    if (room.identityId !== getCurrentIdentityId()) { stopAccounting(); room = null; persistRoom(); return null; }
-    if (!room.isGroup && !canCurrentIdentityInteract(room.characterId)) { stopAccounting(); room = null; persistRoom(); return null; }
+    if (room.identityId !== getCurrentIdentityId()) { stopAccounting(); room = null; return null; }
+    if (!room.isGroup && !canCurrentIdentityInteract(room.characterId)) { stopAccounting(); room = null; return null; }
     return room;
 }
 export function inviteListeningRoom(sessionId: string, characterId: string): ListeningRoom {
@@ -221,8 +192,7 @@ export function listeningRoomPrompt(characterId: string, sessionId?: string): st
     return `${facts ? facts + "\n" : ""}你正在与用户一起听歌。${track ? `当前${snapshot!.isPlaying ? "播放" : "暂停"}：${track.title} · ${track.artist}。` : "尚未播放歌曲。"}换歌、歌曲结束或暂停不结束一起听，无需重新邀请；仅任一方主动退出才结束。${sharedEffect}具体歌词仅以用户分享的歌词卡或输入文字为准。继续当前对话；想结束时自然说明并附[一起听:${current.id}:退出]。`;
 }
 export function applyListeningRoomReply(text: string, sessionId: string, actorId?: string, batchId?: string): string {
-  if (typeof text !== "string") return "";  
-  const cleaned = text.replace(/\[一起听邀请(?::([^\]\n]*))?\]/g, (_, song: string | undefined) => {
+    const cleaned = text.replace(/\[一起听邀请(?::([^\]\n]*))?\]/g, (_, song: string | undefined) => {
         const session = loadChatSessions().find(item => item.id === sessionId);
         if (!session) return "";
         if (session.isGroup) {
@@ -241,10 +211,18 @@ export function applyListeningRoomReply(text: string, sessionId: string, actorId
             }
             return "";
         }
+        if (!canCurrentIdentityInteract(session.contactId)) return "";
         const current = getListeningRoom();
-        if (current?.sessionId === sessionId && current.characterId === session.contactId) {
-            if (current.status === "joined") return "";
+        if (current && current.status !== "declined") {
+            if (current.sessionId !== sessionId) {
+                pushChatMessage({ sessionId, role: "system", content: "一起听邀请未创建：请先结束另一个聊天的一起听。" });
+                window.dispatchEvent(new CustomEvent("chat-messages-updated", { detail: { sessionId } }));
+                return "";
+            }
+            // A repeated marker must not invalidate an unanswered character invitation.
             if (current.status === "invited" && current.initiator === "character") return "";
+            // Same chat: an explicit new character invitation may replace the earlier
+            // user invitation/listening session, but never grants consent on behalf of the user.
         }
         const invitation = inviteListeningRoom(sessionId, session.contactId);
         const snapshot = getMusicControlBridge()?.getState();
@@ -267,11 +245,14 @@ export function applyListeningRoomReply(text: string, sessionId: string, actorId
         emit();
         window.dispatchEvent(new CustomEvent("chat-messages-updated", { detail: { sessionId } }));
         return "";
-    }).replace(/\[一起听:(?:([\w-]+):)?(接受|拒绝|退出)\]/g, (marker, id: string | undefined, action: string, offset: number) => {
+    });
+    return cleaned.replace(/\[一起听:(?:([\w-]+):)?(接受|拒绝|退出)\]/g, (marker, id: string | undefined, action: string, offset: number) => {
         const current = getListeningRoom();
-        if (!current || current.sessionId !== sessionId) return "";
+        if (!current || current.sessionId !== sessionId || (id && current.id !== id)) return "";
         if (!id) {
-            if (current.isGroup
+            // Short decisions are only a fallback for a live user invitation, never a new invitation or exit.
+            if (action === "退出" || current.initiator === "character" || current.userJoined === false
+                || (!current.isGroup && current.status !== "invited")
                 || (current.isGroup && !current.members?.some(m=>m.characterId===actorId && m.status==="invited"))) return "";
             const history = loadChatMessages(sessionId);
             const invite = history.filter(m=>m.role==="user" && !m.isRetracted && m.mediaData?.listeningInvite).at(-1);
@@ -301,34 +282,9 @@ export function applyListeningRoomReply(text: string, sessionId: string, actorId
 }
 
 const resolving = new Set<string>();
-function rehydrateRoomFromInvite(id: string, sessionId: string): ListeningRoom | null {
-    const messages = loadChatMessages(sessionId);
-    const msg = messages.find(m => !m.isRetracted && m.mediaData?.listeningInvite?.roomId === id && m.mediaData.listeningInvite.initiator === "character");
-    if (!msg?.mediaData?.listeningInvite) return null;
-    const inv = msg.mediaData.listeningInvite;
-    if (inv.response === "accepted" || inv.response === "declined") return null;
-    const restored: ListeningRoom = {
-        id,
-        identityId: getCurrentIdentityId(),
-        sessionId,
-        characterId: msg.senderCharacterId || "",
-        status: "invited",
-        startedAt: Date.now(),
-        initiator: "character",
-        invitationMessageId: msg.id,
-        song: { title: inv.title, artist: inv.artist, coverUrl: inv.coverUrl },
-    };
-    room = restored;
-    emit();
-    return room;
-}
-
 export async function respondToListeningInvitation(id: string, sessionId: string, accept: boolean): Promise<void> {
     assertIdentityActive();
-    let current = getListeningRoom();
-    if (!current || current.id !== id || current.sessionId !== sessionId) {
-        current = rehydrateRoomFromInvite(id, sessionId);
-    }
+    const current = getListeningRoom();
     if (!current || current.id !== id || current.sessionId !== sessionId || current.status !== "invited" || current.initiator !== "character") throw new Error("这份邀请已不在等待回应");
     if (resolving.has(id)) return;
     resolving.add(id);
