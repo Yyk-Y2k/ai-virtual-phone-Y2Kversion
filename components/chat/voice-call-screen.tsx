@@ -1,1 +1,1 @@
-PLACEHOLDER - will replace with full content
+FULL_CONTENT_HERE
