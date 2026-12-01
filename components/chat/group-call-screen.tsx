@@ -1,1 +1,1 @@
-FULL_GROUP_CONTENT_WITH_disableTools_false
+see /tmp/group-fixed.tsx

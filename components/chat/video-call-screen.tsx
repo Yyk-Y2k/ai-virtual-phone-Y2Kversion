@@ -1,1 +1,1 @@
-full modified video-call-screen.tsx content with forceEnableTools: true added
+see /tmp/video-fixed.tsx

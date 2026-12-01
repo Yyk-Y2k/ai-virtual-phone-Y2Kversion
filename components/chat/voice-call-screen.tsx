@@ -1,1 +1,1 @@
-FULL_VOICE_CONTENT_FROM_/tmp/voice-fixed.tsx
+see /tmp/voice-fixed.tsx
