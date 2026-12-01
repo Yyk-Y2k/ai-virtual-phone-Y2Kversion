@@ -235,6 +235,19 @@ export function setTtsVolume(volume: number): void {
 let _callAudioSessionActive = false;
 
 /** 通话界面挂载时置 true、卸载/挂断时置 false（false 时立即挂起空闲的上下文）。 */
+
+/** iOS 27：播放结束后把音频会话交回麦克风。 */
+export async function releaseIosAudioSessionForMic(): Promise<void> {
+    try { if (typeof window !== "undefined" && window.speechSynthesis) window.speechSynthesis.cancel(); } catch {}
+    try { if (_audioCtx) await _audioCtx.suspend(); } catch {}
+    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) return;
+    try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        stream.getTracks().forEach(track => { try { track.stop(); } catch {} });
+    } catch {}
+    await new Promise(resolve => setTimeout(resolve, 300));
+}
+
 export function setCallAudioSessionActive(active: boolean): void {
     _callAudioSessionActive = active;
     if (!active && _audioCtx && !_activeGain) {
