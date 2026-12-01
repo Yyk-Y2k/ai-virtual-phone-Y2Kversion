@@ -14,9 +14,11 @@ export function ListeningInviteCard({ msg, readOnly = false }: { msg: ChatMessag
     const [slide, setSlide] = useState<number | null>(null);
     const drag = useRef<{ x: number; y: number; scale: number } | null>(null);
     const status = room?.id === invite?.roomId && room?.sessionId === msg.sessionId ? room?.status : undefined;
-    const label = status === "joined" ? "已加入 · 一起听中" : status === "declined" || invite?.response === "declined" ? "已婉拒" : status === "invited" ? "等待回应" : invite?.response === "accepted" ? "已接受过这份邀请" : invite?.initiator === "character" ? "邀请已失效" : "邀请已发送";
+    // Pending character invite stays actionable even if the in-memory room was lost (reload / identity blip).
+    const pendingCharacterInvite = invite?.initiator === "character" && !invite?.response && invite?.roomId;
+    const label = status === "joined" ? "已加入 · 一起听中" : status === "declined" || invite?.response === "declined" ? "已婉拒" : status === "invited" || pendingCharacterInvite ? "等待回应" : invite?.response === "accepted" ? "已接受过这份邀请" : invite?.initiator === "character" ? "邀请已失效" : "邀请已发送";
     const cover = invite?.coverUrl && failedCover !== invite.coverUrl ? invite.coverUrl : undefined;
-    const actionable = !readOnly && status === "invited" && invite?.initiator === "character";
+    const actionable = !readOnly && invite?.initiator === "character" && !invite?.response && (status === "invited" || pendingCharacterInvite);
     const respond = async (accept: boolean) => {
         if (!actionable || busy || !invite) return;
         setBusy(true); setError("");
