@@ -1,1 +1,1 @@
-FULL_CONTENT_HERE
+the full content from the local modified file which has forceEnableTools: true
