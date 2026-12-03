@@ -675,6 +675,22 @@ function stripTimeLines(text: string): { cleaned: string; timeLines: string[] } 
     return { cleaned, timeLines };
 }
 
+/** 从混合 system 消息里拆出动态标签块，避免打断静态前缀。 */
+function extractDynamicBlocks(body: string): { staticPart: string; dynamicParts: string[] } {
+    const dynamicTags = ["calendarSchedule", "shortTermMemory"];
+    const dynamicParts: string[] = [];
+    let staticPart = body;
+    for (const tag of dynamicTags) {
+        const re = new RegExp(`<${tag}>[\\s\\S]*?</${tag}>`, "g");
+        staticPart = staticPart.replace(re, (match) => {
+            dynamicParts.push(match);
+            return "";
+        });
+    }
+    staticPart = staticPart.replace(/\n{3,}/g, "\n\n").trim();
+    return { staticPart, dynamicParts };
+}
+
 function reorderMessagesForGeminiCache(messages: LlmRequestMessage[]): LlmRequestMessage[] {
     const staticSystems: LlmRequestMessage[] = [];
     const dynamicSystems: LlmRequestMessage[] = [];
@@ -697,7 +713,18 @@ function reorderMessagesForGeminiCache(messages: LlmRequestMessage[]): LlmReques
         if (hasAny(hay, STATIC_HINTS)) {
             const stripped = stripTimeLines(body);
             if (stripped.timeLines.length) timeLines.push(...stripped.timeLines);
-            staticSystems.push({ ...message, content: stripped.cleaned });
+            // 混合消息：拆出 calendarSchedule / shortTermMemory，只留静态部分
+            const extracted = extractDynamicBlocks(stripped.cleaned);
+            if (extracted.staticPart) {
+                staticSystems.push({ ...message, content: extracted.staticPart });
+            }
+            for (const part of extracted.dynamicParts) {
+                dynamicSystems.push({
+                    role: "system",
+                    content: part,
+                    marker: "extracted_dynamic",
+                });
+            }
             continue;
         }
         rest.push(message);
