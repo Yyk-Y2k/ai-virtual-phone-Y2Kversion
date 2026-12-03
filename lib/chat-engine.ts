@@ -2089,14 +2089,15 @@ export async function buildChatPromptMessages(
         if (listeningTools) llmMessages.push({ role: "system", content: listeningTools, _debugMeta: { marker: "listening_capability" } });
     }
     if (resolvedAppId === "chat" && enabledTools.some(tool=>tool.name==="转发聊天记录") && !isOfflineMode && !llmMessages.some(message=>typeof message.content==="string" && message.content.includes("<chatForwarding>"))) llmMessages.push({role:"system",content:CHAT_FORWARD_PROTOCOL});
-    if (resolvedAppId === "chat" && !isOfflineMode) {
-        await appendCurrentAvatarContext(llmMessages, buildCurrentAvatarSnapshot({
-            sessionId: session.id,
-            viewerCharacterId: character.id,
-            userIdentity,
-        }), config.enableImageRecognition);
-        await appendCurrentChatBackgroundContext(llmMessages, session, config.enableImageRecognition);
-    }
+    // 不再每轮向大模型注入当前头像事实/图片和聊天背景
+    // if (resolvedAppId === "chat" && !isOfflineMode) {
+    //     await appendCurrentAvatarContext(llmMessages, buildCurrentAvatarSnapshot({
+    //         sessionId: session.id,
+    //         viewerCharacterId: character.id,
+    //         userIdentity,
+    //     }), config.enableImageRecognition);
+    //     await appendCurrentChatBackgroundContext(llmMessages, session, config.enableImageRecognition);
+    // }
   if (resolvedAppId === "chat" && !session.isGroup && !isOfflineMode) {
     // 停用 Tapback / 拍一拍 / 头像 / 回声 / Love / 烟花等说明注入
 }

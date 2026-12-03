@@ -525,16 +525,17 @@ export async function buildGroupChatPromptMessages(
         offlineSummaryTag: preset?.story_summary_tag?.trim() || "summary",
         nativeToolHistory: usesNativeActions,
     });
-    if (!isOfflineMode) {
-        await appendCurrentAvatarContext(llmMessages, buildCurrentAvatarSnapshot({
-            sessionId: session.id,
-            participantIds,
-            userIdentity,
-        }), config.enableImageRecognition);
-        await appendCurrentChatBackgroundContext(llmMessages, session, config.enableImageRecognition);
-    }
-    const sharedAlbumContext = groupAlbumContext(session.id);
-    if (sharedAlbumContext) llmMessages.push({ role: "system", content: sharedAlbumContext });
+    // 不再每轮向大模型注入当前头像事实/图片、聊天背景和群相册
+    // if (!isOfflineMode) {
+    //     await appendCurrentAvatarContext(llmMessages, buildCurrentAvatarSnapshot({
+    //         sessionId: session.id,
+    //         participantIds,
+    //         userIdentity,
+    //     }), config.enableImageRecognition);
+    //     await appendCurrentChatBackgroundContext(llmMessages, session, config.enableImageRecognition);
+    // }
+    // const sharedAlbumContext = groupAlbumContext(session.id);
+    // if (sharedAlbumContext) llmMessages.push({ role: "system", content: sharedAlbumContext });
     if (!isOfflineMode) llmMessages.push({
         role: "system",
         content: buildGroupTapbackPrompt(promptHistory) + "\n" + buildPokeUsagePrompt(promptHistory) + "\n" + avatarInstructions + "\n" + buildEchoPrompt() + "\n" + buildLovePrompt() + "\n" + buildFireworksPrompt()

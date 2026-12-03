@@ -1218,8 +1218,9 @@ export function assemblePromptPayload(input: AssemblerInput): LLMMessage[] {
         finalPayload.push({ role: "system", content: `${TRANSFER_CURRENCY_GUIDANCE}\n${CHARACTER_CURRENCY_INSTRUCTION}\n${walletCurrencyInstruction()}`, _debugMeta: { marker: "transfer_currency_protocol" } });
         const voiceInstruction = voiceExpressionInstruction([character.id], activeTags.includes("voice") || activeTags.includes("video"));
         if (voiceInstruction) finalPayload.push({ role: "system", content: voiceInstruction, _debugMeta: { marker: "voice_expression" } });
-        const albumContext = albumChatContext(input.character.id);
-        if (albumContext) finalPayload.push({ role: "system", content: albumContext, _debugMeta: { marker: "shared_album_context" } });
+        // 不再每轮向大模型注入共享相册描述/JSON/操作指令
+        // const albumContext = albumChatContext(input.character.id);
+        // if (albumContext) finalPayload.push({ role: "system", content: albumContext, _debugMeta: { marker: "shared_album_context" } });
     }
     if (appId === "chat" && activeTags.includes("text") && history.at(-1)?.sessionId) finalPayload.push({ role: "system", content: CHARACTER_LISTENING_INVITE_PROTOCOL, _debugMeta: { marker: "character_listening_invite" } });
     const together = appId === "chat" ? listeningRoomPrompt(character.id, history.at(-1)?.sessionId) : "";
