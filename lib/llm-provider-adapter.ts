@@ -211,10 +211,25 @@ function ensureProviderHasUserMessage(messages: LlmRequestMessage[]): LlmRequest
 function splitLeadingSystemMessages(messages: LlmRequestMessage[]): { systemText: string; rest: LlmRequestMessage[] } {
     let leading = 0;
     while (leading < messages.length && messages[leading].role === "system") leading += 1;
+    const extracted: string[] = [];
     const systemText = messages.slice(0, leading)
-        .map((message) => textFromContent(message.content))
+        .map((message) => {
+            let text = textFromContent(message.content);
+            for (const tag of ["calendarSchedule", "shortTermMemory"]) {
+                const re = new RegExp(`<${tag}>[\\s\\S]*?</${tag}>`, "g");
+                text = text.replace(re, (m) => { extracted.push(m); return ""; });
+            }
+            return text.replace(/\n{3,}/g, "\n\n").trim();
+        })
         .filter(Boolean)
         .join("\n\n");
+    if (extracted.length && messages.length > leading) {
+        // 动态块已从 system 剥离；若后面没有 user 承接，补一条
+        const hasUser = messages.slice(leading).some(m => m.role === "user");
+        if (!hasUser) {
+            messages.splice(leading, 0, { role: "user", content: extracted.join("\n\n"), marker: "extracted_dynamic" });
+        }
+    }
     const rest = messages.slice(leading).map((message) => message.role === "system"
         ? {
             role: "user" as const,
