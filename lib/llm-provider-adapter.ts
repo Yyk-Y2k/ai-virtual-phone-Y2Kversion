@@ -646,7 +646,7 @@ const STATIC_HINTS = [
     "gemini_static_prefix",
 ];
 const DYNAMIC_HINTS = [
-    "calendarSchedule", "shared_album", "listen_together", "music_listening",
+    "calendarSchedule", "shortTermMemory", "shared_album", "listen_together", "music_listening",
     "当前系统时间", "当前正在进行的日程", "共同歌单", "playlists",
 ];
 
