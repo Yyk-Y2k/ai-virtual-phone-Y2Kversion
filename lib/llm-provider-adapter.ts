@@ -239,13 +239,17 @@ function splitLeadingSystemMessages(messages: LlmRequestMessage[]): { systemText
         rest.push(message);
     }
 
-    const firstReal = rest.findIndex(m => m.role === "user" || m.role === "assistant");
-    if (firstReal === -1) {
-        return { systemText: systemParts.join("\n\n"), rest: [...dynamicAsUser, ...rest] };
+    // 动态上下文只贴在最后一条真实 user 前面，不放在 messages 开头，避免打断前缀缓存
+    const lastUser = (() => {
+        for (let i = rest.length - 1; i >= 0; i--) if (rest[i].role === "user") return i;
+        return -1;
+    })();
+    if (lastUser === -1) {
+        return { systemText: systemParts.join("\n\n"), rest: [...rest, ...dynamicAsUser] };
     }
     return {
         systemText: systemParts.join("\n\n"),
-        rest: [...rest.slice(0, firstReal), ...dynamicAsUser, ...rest.slice(firstReal)],
+        rest: [...rest.slice(0, lastUser), ...dynamicAsUser, ...rest.slice(lastUser)],
     };
 }
 
@@ -769,13 +773,15 @@ function reorderMessagesForGeminiCache(messages: LlmRequestMessage[]): LlmReques
         marker: m.marker ? `${m.marker} | cache:dynamic` : "cache:dynamic",
     }));
 
-    const firstHistory = rest.findIndex(m => m.role === "user" || m.role === "assistant");
-    if (firstHistory === -1) {
-        return [...staticSystems, ...dynamicAsUser, ...rest];
+    // 动态内容放到最后一条 user 前面，历史前缀保持静止
+    const lastUser = (() => {
+        for (let i = rest.length - 1; i >= 0; i--) if (rest[i].role === "user") return i;
+        return -1;
+    })();
+    if (lastUser === -1) {
+        return [...staticSystems, ...rest, ...dynamicAsUser];
     }
-    const before = rest.slice(0, firstHistory);
-    const after = rest.slice(firstHistory);
-    return [...staticSystems, ...before, ...dynamicAsUser, ...after];
+    return [...staticSystems, ...rest.slice(0, lastUser), ...dynamicAsUser, ...rest.slice(lastUser)];
 }
 
 function buildGeminiRequest(
