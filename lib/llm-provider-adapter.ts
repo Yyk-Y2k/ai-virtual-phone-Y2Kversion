@@ -209,38 +209,46 @@ function ensureProviderHasUserMessage(messages: LlmRequestMessage[]): LlmRequest
  * 原位转为 user 角色，保留位置语义，避免被整体挪到最前面。
  */
 function splitLeadingSystemMessages(messages: LlmRequestMessage[]): { systemText: string; rest: LlmRequestMessage[] } {
-    let leading = 0;
-    while (leading < messages.length && messages[leading].role === "system") leading += 1;
-    const extracted: string[] = [];
-    const systemText = messages.slice(0, leading)
-        .map((message) => {
-            let text = textFromContent(message.content);
-            for (const tag of ["calendarSchedule", "shortTermMemory"]) {
-                const re = new RegExp(`<${tag}>[\\s\\S]*?</${tag}>`, "g");
-                text = text.replace(re, (m) => { extracted.push(m); return ""; });
+    // 所有非动态的 system 规则都进 systemInstruction，不转成 user，避免拼进用户消息。
+    // 只有时间/日程/相册/歌单等动态上下文才作为独立 user，且插在真实历史之前，不与用户原文合并。
+    const systemParts: string[] = [];
+    const rest: LlmRequestMessage[] = [];
+    const dynamicAsUser: LlmRequestMessage[] = [];
+
+    const isDynamicContext = (message: LlmRequestMessage) => {
+        const marker = message.marker || "";
+        const body = typeof message.content === "string" ? message.content : "";
+        const hay = marker + "\n" + body;
+        return hasAny(hay, DYNAMIC_HINTS) && !hasAny(hay, STATIC_HINTS);
+    };
+
+    for (const message of messages) {
+        if (message.role === "system") {
+            if (isDynamicContext(message)) {
+                dynamicAsUser.push({
+                    role: "user",
+                    content: message.content,
+                    marker: message.marker ? `${message.marker} | cache:dynamic` : "cache:dynamic",
+                });
+            } else {
+                const t = textFromContent(message.content).trim();
+                if (t) systemParts.push(t);
             }
-            return text.replace(/\n{3,}/g, "\n\n").trim();
-        })
-        .filter(Boolean)
-        .join("\n\n");
-    if (extracted.length && messages.length > leading) {
-        // 动态块已从 system 剥离；若后面没有 user 承接，补一条
-        const hasUser = messages.slice(leading).some(m => m.role === "user");
-        if (!hasUser) {
-            messages.splice(leading, 0, { role: "user", content: extracted.join("\n\n"), marker: "extracted_dynamic" });
+            continue;
         }
+        rest.push(message);
     }
-    const rest = messages.slice(leading).map((message) => message.role === "system"
-        ? {
-            role: "user" as const,
-            content: message.content,
-            marker: message.marker ? `${message.marker} | protocol:user-from-system` : "protocol:user-from-system",
-        }
-        : message);
-    return { systemText, rest };
+
+    const firstReal = rest.findIndex(m => m.role === "user" || m.role === "assistant");
+    if (firstReal === -1) {
+        return { systemText: systemParts.join("\n\n"), rest: [...dynamicAsUser, ...rest] };
+    }
+    return {
+        systemText: systemParts.join("\n\n"),
+        rest: [...rest.slice(0, firstReal), ...dynamicAsUser, ...rest.slice(firstReal)],
+    };
 }
 
-/** 把 multipart content 里的图片 part 压平成文本占位（图像识别未启用时使用）。 */
 function stripVisionParts(messages: LlmRequestMessage[]): LlmRequestMessage[] {
     return messages.map((message) => {
         if (!Array.isArray(message.content)) return message;
