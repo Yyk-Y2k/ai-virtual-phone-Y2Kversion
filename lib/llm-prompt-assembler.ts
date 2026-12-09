@@ -39,7 +39,8 @@ export type LLMToolCallPayload = { id: string; name: string; args: Record<string
 
 export type LLMContentPart =
     | { type: "text"; text: string }
-    | { type: "image_url"; image_url: { url: string; detail?: "low" | "high" | "auto" } };
+    | { type: "image_url"; image_url: { url: string; detail?: "low" | "high" | "auto" } }
+    | { type: "audio"; audio_url: { url: string } };
 
 export type LLMMessage = {
     role: LLMMessageRole;
@@ -161,6 +162,7 @@ type PromptBlock = {
     marker: string;
     fromHistory?: boolean;
     imageUrl?: string;      // vision: image URL/data URL attached to this prompt block
+    audioUrl?: string;      // transient original audio data URL for current-turn Gemini inlineData only
     reasoning?: string;
     openRouterReasoningDetails?: unknown[];
     toolCalls?: LLMToolCallPayload[];
@@ -579,6 +581,11 @@ function pushChronologicalShortTermBlocks(params: {
             }
         }
 
+        let audioUrl: string | undefined;
+        if (msg.mediaType === "audio" && msg.mediaData?.sendOriginalAudio && msg.mediaUrl && history.length && msg === history[history.length - 1]) {
+            audioUrl = msg.mediaUrl;
+        }
+
         body = musicListeningHistoryText(msg, fireworksHistoryText(msg, loveHistoryText(msg, echoHistoryText(msg, body))));
         if (msg.mediaData?.tapback) {
             const actor = msg.mediaData.tapbackBy === "assistant" ? characterName : resolvedUserName;
@@ -599,6 +606,7 @@ function pushChronologicalShortTermBlocks(params: {
             marker: `History [${item.historyIndex}]`,
             fromHistory: true,
             imageUrl,
+            audioUrl,
         });
 
         if (msg.isRetracted) {
@@ -1080,6 +1088,11 @@ export function assemblePromptPayload(input: AssemblerInput): LLMMessage[] {
                 }
             }
 
+            let audioUrl: string | undefined;
+            if (msg.mediaType === "audio" && msg.mediaData?.sendOriginalAudio && msg.mediaUrl && history.length && msg === history[history.length - 1]) {
+                audioUrl = msg.mediaUrl;
+            }
+
             body = musicListeningHistoryText(msg, fireworksHistoryText(msg, loveHistoryText(msg, echoHistoryText(msg, body))));
             if (msg.mediaData?.tapback) {
                 const actor = msg.mediaData.tapbackBy === "assistant" ? (character?.name || "对方") : resolvedUserName;
@@ -1156,11 +1169,12 @@ export function assemblePromptPayload(input: AssemblerInput): LLMMessage[] {
                !finalPayload[finalPayload.length - 1].toolCalls?.length &&
                finalPayload[finalPayload.length - 1].role !== "tool");
 
-        if (b.imageUrl) {
-            // Vision message: build multi-part content with image (never merged)
+        if (b.imageUrl || b.audioUrl) {
+            // Vision or transient original audio: build multi-part content (never merged)
             const parts: LLMContentPart[] = [];
             if (processedText) parts.push({ type: "text", text: processedText });
-            parts.push({ type: "image_url", image_url: { url: b.imageUrl, detail: "low" } });
+            if (b.imageUrl) parts.push({ type: "image_url", image_url: { url: b.imageUrl, detail: "low" } });
+            if (b.audioUrl) parts.push({ type: "audio", audio_url: { url: b.audioUrl } });
             finalPayload.push({
                 role: b.role,
                 content: parts,
@@ -1851,6 +1865,11 @@ function pushGroupChronologicalShortTermBlocks(params: {
             imageUrl = visionImageUrl;
         }
 
+        let audioUrl: string | undefined;
+        if (msg.mediaType === "audio" && msg.mediaData?.sendOriginalAudio && msg.mediaUrl && history.length && msg === history[history.length - 1]) {
+            audioUrl = msg.mediaUrl;
+        }
+
         const isAssistantImage = imageUrl && msg.role === "assistant" && msg.mediaType === "media_file";
         const text = isAssistantImage
             ? formatAssistantImageHistoryText(msg, body, Boolean(showTs), ts)
@@ -1863,6 +1882,7 @@ function pushGroupChronologicalShortTermBlocks(params: {
             marker: `History [${item.historyIndex}]`,
             fromHistory: true,
             imageUrl,
+            audioUrl,
         });
     });
 
@@ -2339,6 +2359,11 @@ export function assembleGroupPromptPayload(input: GroupAssemblerInput): LLMMessa
                 imageUrl = visionImageUrl;
             }
 
+            let audioUrl: string | undefined;
+            if (msg.mediaType === "audio" && msg.mediaData?.sendOriginalAudio && msg.mediaUrl && history.length && msg === history[history.length - 1]) {
+                audioUrl = msg.mediaUrl;
+            }
+
             const isAssistantImage = imageUrl && msg.role === "assistant" && msg.mediaType === "media_file";
             const text = isAssistantImage
                 ? formatAssistantImageHistoryText(msg, body, Boolean(showTs), ts)
@@ -2391,11 +2416,12 @@ export function assembleGroupPromptPayload(input: GroupAssemblerInput): LLMMessa
             !finalPayload[finalPayload.length - 1].toolCalls?.length &&
             finalPayload[finalPayload.length - 1].role !== "tool";
 
-        if (b.imageUrl) {
-            // Vision message: build multi-part content with image (never merged)
+        if (b.imageUrl || b.audioUrl) {
+            // Vision or transient original audio: build multi-part content (never merged)
             const parts: LLMContentPart[] = [];
             if (processedText) parts.push({ type: "text", text: processedText });
-            parts.push({ type: "image_url", image_url: { url: b.imageUrl, detail: "low" } });
+            if (b.imageUrl) parts.push({ type: "image_url", image_url: { url: b.imageUrl, detail: "low" } });
+            if (b.audioUrl) parts.push({ type: "audio", audio_url: { url: b.audioUrl } });
             finalPayload.push({
                 role: b.role,
                 content: parts,

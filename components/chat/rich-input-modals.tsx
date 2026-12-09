@@ -295,7 +295,7 @@ export function TextPhotoModal({ onSend, onClose }: TextPhotoModalProps) {
                     ))}
                     {texts.length < 20 && <button type="button" className="chat-text-photo-add" onClick={() => setTexts(prev => [...prev, ""])}>＋ 再加一张文字图</button>}
                 </div>
-                <div className="flex gap-3 w-full">
+<div className="flex gap-3 w-full">
                     <button onClick={onClose} className="ui-btn ui-btn-ghost ui-btn-bordered-ghost flex-1">取消</button>
                     <button
                         onClick={() => { if (validTexts.length) onSend(validTexts); }}
@@ -362,7 +362,7 @@ export function SystemInstructionModal({ onSend, onClose }: SystemInstructionMod
 
 interface VoiceRecordModalProps {
     characterId: string;
-    onSend: (text: string, audioDataUrl?: string) => void;
+    onSend: (text: string, audioDataUrl?: string, sendOriginalAudio?: boolean) => void;
     onClose: () => void;
 }
 
@@ -375,6 +375,7 @@ export function VoiceRecordModal({ characterId, onSend, onClose }: VoiceRecordMo
     const [finalText, setFinalText] = useState("");
     const [manualText, setManualText] = useState("");
     const [audioDataUrl, setAudioDataUrl] = useState<string | null>(null);
+    const [sendOriginalAudio, setSendOriginalAudio] = useState(false);
     const [showSttWarning, setShowSttWarning] = useState(false);
     const sttRef = useRef<{ stop: () => void; abort: () => void } | null>(null);
     const recorderRef = useRef<MediaRecorder | null>(null);
@@ -549,13 +550,22 @@ export function VoiceRecordModal({ characterId, onSend, onClose }: VoiceRecordMo
                         <span className="ts-13 text-[var(--c-icon)]">{interim || "点击停止录音"}</span>
                     )}
                 </div>
+                <label className="flex items-center gap-2 ts-13 text-[var(--c-text)] self-start mt-2">
+                    <input
+                        type="checkbox"
+                        checked={sendOriginalAudio}
+                        onChange={e => setSendOriginalAudio(e.target.checked)}
+                        className="w-4 h-4"
+                    />
+                    发送原声（Audio）
+                </label>
                 <div className="flex gap-3 w-full">
                     <button onClick={onClose} className="ui-btn ui-btn-ghost ui-btn-bordered-ghost flex-1">取消</button>
                     <button
                         onClick={() => {
                             if (!canSend) return;
                             if (inputMode === "text") onSend(manualText.trim());
-                            else onSend(finalText.trim(), audioDataUrl || undefined);
+                            else onSend(finalText.trim(), audioDataUrl || undefined, sendOriginalAudio);
                         }}
                         disabled={!canSend}
                         className="ui-btn ui-btn-success flex-1"

@@ -7849,9 +7849,9 @@ export function ChatRoom({ session, onBack, onDeleted, lyricQuote, onLyricQuoteC
             {richModal === "voice_msg" && (
                 <VoiceRecordModal
                     characterId={session.contactId}
-                    onSend={(text, audioDataUrl) => {
+                    onSend={(text, audioDataUrl, sendOriginalAudio) => {
                         setRichModal(null);
-                        sendRichMessage("audio", { label: text }, "", audioDataUrl);
+                        sendRichMessage("audio", { label: text, sendOriginalAudio: !!sendOriginalAudio }, "", audioDataUrl);
                     }}
                     onClose={() => setRichModal(null)}
                 />

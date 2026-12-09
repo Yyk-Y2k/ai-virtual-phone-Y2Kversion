@@ -494,6 +494,17 @@ function geminiContentFromParts(content: string | LLMContentPart[]): unknown[] {
     if (typeof content === "string") return content ? [{ text: content }] : [];
     return content.flatMap<unknown>((part) => {
         if (part.type === "text") return part.text ? [{ text: part.text }] : [];
+        if (part.type === "audio") {
+            const parsed = parseDataUrl(part.audio_url.url);
+            if (!parsed) return [{ text: "[audio omitted: unsupported audio URL]" }];
+            return [{
+                inlineData: {
+                    mimeType: parsed.mimeType,
+                    data: parsed.data,
+                },
+            }];
+        }
+        // image_url
         const parsed = parseDataUrl(part.image_url.url);
         if (!parsed) return [{ text: "[image omitted: unsupported image URL]" }];
         return [{
